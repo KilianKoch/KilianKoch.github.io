@@ -13,6 +13,9 @@
 const fs = require("fs/promises");
 const path = require("path");
 const crypto = require("crypto");
+// KaTeX liegt selbst gehostet im Repo (scripts/vendor/, css/katex/), damit
+// Formeln beim Bauen gerendert werden und kein externer Server nötig ist.
+const katex = require("./vendor/katex.min.js");
 
 const ROOT = path.join(__dirname, "..");
 const SRC = path.join(ROOT, "src");
@@ -29,6 +32,29 @@ function escapeHtml(str) {
     .replace(/</g, "&lt;")
     .replace(/>/g, "&gt;")
     .replace(/"/g, "&quot;");
+}
+
+// Text mit LaTeX ($…$ inline, $$…$$ abgesetzt) als HTML: Formeln per KaTeX,
+// der Rest wird escaped. Bei kaputtem LaTeX bleibt der Quelltext stehen.
+const KATEX_CSS = `    <link rel="stylesheet" href="/css/katex/katex.min.css" />`;
+
+function renderMathText(str) {
+  const s = String(str);
+  const re = /\$\$([\s\S]+?)\$\$|(?<!\\)\$((?:\\\$|[^$])+?)\$/g;
+  let out = "";
+  let last = 0;
+  let m;
+  while ((m = re.exec(s))) {
+    out += escapeHtml(s.slice(last, m.index));
+    const display = m[1] !== undefined;
+    try {
+      out += katex.renderToString(display ? m[1] : m[2], { displayMode: display, throwOnError: true });
+    } catch {
+      out += escapeHtml(m[0]);
+    }
+    last = re.lastIndex;
+  }
+  return out + escapeHtml(s.slice(last));
 }
 
 function fill(template, vars) {
@@ -226,7 +252,7 @@ function renderPublications(pubs, t, site, opts = {}) {
     const abstract = pub.abstract
       ? `<details class="publication-abstract-details">
         <summary>${t.publications.showAbstract}</summary>
-        <div class="publication-abstract">${escapeHtml(pub.abstract)}</div>
+        <div class="publication-abstract">${renderMathText(pub.abstract)}</div>
       </details>`
       : "";
 
@@ -323,7 +349,7 @@ function renderTalks(talks, t, lang, opts = {}) {
     const abstract = talk.abstract
       ? `<details class="publication-abstract-details">
           <summary>${t.publications.showAbstract}</summary>
-          <div class="publication-abstract">${escapeHtml(talk.abstract)}</div>
+          <div class="publication-abstract">${renderMathText(talk.abstract)}</div>
         </details>`
       : "";
 
@@ -764,7 +790,9 @@ async function main() {
 
       const content = fill(body, vars);
       const template = meta.template === "bare" ? bareTemplate : baseTemplate;
-      const html = fill(template, { ...vars, content });
+      let html = fill(template, { ...vars, content });
+      // KaTeX-CSS nur auf Seiten laden, auf denen wirklich Formeln stehen
+      if (content.includes('class="katex')) html = html.replace("</head>", `${KATEX_CSS}\n  </head>`);
 
       const outFile =
         lang === site.defaultLanguage
